@@ -1,6 +1,6 @@
 streamlit
-pandas
 numpy
-scikit-learn
-sentence-transformers
-nltk
+pandas
+matplotlib
+statsmodels
+tensorflow
