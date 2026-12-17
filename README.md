@@ -26,25 +26,6 @@ An AI-powered fabric demand forecasting application built using Python, Streamli
 - Statsmodels
 - TensorFlow / Keras
 
-## Installation
-
-Clone the repository:
-
-```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
-```
-
-Install dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-Run the application:
-
-```bash
-streamlit run app.py
-```
 
 ## Input Datasets
 
@@ -63,9 +44,4 @@ The application generates:
 - Downloadable CSV order plans
 
 ## Author
-
-Your Name
-
-## License
-
-MIT License
+RAHUL KUMAR
