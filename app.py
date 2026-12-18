@@ -29,8 +29,8 @@ REQUIRED_FABRIC_COLUMNS = [
 ]
 
 
-def load_orders(uploaded_file):
-    df = pd.read_csv(uploaded_file)
+def load_orders(source):
+    df = source.copy() if isinstance(source, pd.DataFrame) else pd.read_csv(source)
     missing = [c for c in REQUIRED_ORDER_COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(f"Orders CSV is missing columns: {', '.join(missing)}")
@@ -52,8 +52,8 @@ def load_orders(uploaded_file):
     return df
 
 
-def load_fabric(uploaded_file):
-    df = pd.read_csv(uploaded_file)
+def load_fabric(source):
+    df = source.copy() if isinstance(source, pd.DataFrame) else pd.read_csv(source)
     missing = [c for c in REQUIRED_FABRIC_COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(f"Fabric CSV is missing columns: {', '.join(missing)}")
@@ -297,10 +297,35 @@ def run_forecast(orders, fabric, garment, lookback, test_size,
     }
 
 
+# Public raw GitHub files: the app reads the datasets directly from the repository.
+GITHUB_ORDERS_URL = (
+    "https://raw.githubusercontent.com/kumar0802/"
+    "Fabric-Forecasting-Garment-Demand-Prediction/main/sample_garment_orders.csv"
+)
+GITHUB_FABRIC_URL = (
+    "https://raw.githubusercontent.com/kumar0802/"
+    "Fabric-Forecasting-Garment-Demand-Prediction/main/sample_fabric_consumption.csv"
+)
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def load_github_datasets():
+    orders_data = pd.read_csv(GITHUB_ORDERS_URL)
+    fabric_data = pd.read_csv(GITHUB_FABRIC_URL)
+    return orders_data, fabric_data
+
+
 with st.sidebar:
     st.header("⚙️ Forecast settings")
-    orders_file = st.file_uploader("Upload garment orders CSV", type=["csv"])
-    fabric_file = st.file_uploader("Upload fabric consumption CSV", type=["csv"])
+    st.success("Datasets are connected to GitHub")
+    st.caption("Source: kumar0802/Fabric-Forecasting-Garment-Demand-Prediction")
+    if st.button("🔄 Refresh GitHub datasets", use_container_width=True):
+        st.cache_data.clear()
+        st.session_state.pop("orders_editor_widget", None)
+        st.session_state.pop("fabric_editor_widget", None)
+        st.session_state.pop("orders_editor_data", None)
+        st.session_state.pop("fabric_editor_data", None)
+        st.rerun()
     st.divider()
     lookback = st.number_input("LOOKBACK (months)", min_value=3, max_value=36, value=12)
     test_size = st.number_input("TEST (months)", min_value=3, max_value=24, value=12)
@@ -310,34 +335,87 @@ with st.sidebar:
     epochs = st.number_input("LSTM training epochs", min_value=1, max_value=300, value=100, disabled=not use_lstm)
     run_button = st.button("🚀 Run forecasting", type="primary", use_container_width=True)
 
-st.info(
-    "Upload both CSV files using the column formats shown below, choose your settings, "
-    "and click **Run forecasting**."
-)
-
-with st.expander("Required CSV format"):
-    st.markdown("**Garment orders CSV**")
-    st.code(
-        "month,garment,units_ordered,unit_price_usd,buyer_promo,disruption\n"
-        "2024-01-01,Shirt,1200,15.5,0,0",
-        language="csv",
-    )
-    st.markdown("**Fabric consumption CSV**")
-    st.code(
-        "garment,fabric,metres_per_piece,allowance_pct,lead_time_months\n"
-        "Shirt,Cotton,1.8,5,2",
-        language="csv",
-    )
-
-if orders_file is None or fabric_file is None:
-    st.warning("Please upload both CSV files to continue.")
+try:
+    with st.spinner("Loading garment and fabric datasets from GitHub..."):
+        github_orders, github_fabric = load_github_datasets()
+except Exception as error:
+    st.error("Could not load the datasets from GitHub. Check your internet connection and repository file paths.")
+    st.exception(error)
     st.stop()
 
+# Keep editable copies in this browser session. Changes affect forecasts immediately,
+# but do not write back to GitHub or alter the repository CSV files.
+if "orders_editor_data" not in st.session_state:
+    st.session_state["orders_editor_data"] = github_orders.copy()
+if "fabric_editor_data" not in st.session_state:
+    st.session_state["fabric_editor_data"] = github_fabric.copy()
+
+st.info(
+    "Your datasets are loaded automatically from GitHub. Use **Manage items & data** "
+    "to change garment records or fabric specifications inside the app, then select "
+    "a garment and run the forecast."
+)
+
+with st.expander("🛠️ Manage items & data", expanded=False):
+    st.markdown("Edit the records for **all garments** here. You can change values, add rows, or remove rows. These edits are session-only and do not modify GitHub.")
+    st.subheader("Garment order history")
+    edited_orders = st.data_editor(
+        st.session_state["orders_editor_data"],
+        key="orders_editor_widget",
+        num_rows="dynamic",
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "month": st.column_config.TextColumn("Month (e.g. 1/1/2026)"),
+            "garment": st.column_config.TextColumn("Garment item"),
+            "units_ordered": st.column_config.NumberColumn("Units ordered", min_value=0, step=10),
+            "unit_price_usd": st.column_config.NumberColumn("Unit price (USD)", min_value=0.01, format="%.2f"),
+            "buyer_promo": st.column_config.NumberColumn("Buyer promotion", min_value=0, max_value=1, step=1),
+            "disruption": st.column_config.NumberColumn("Disruption", min_value=0, max_value=1, step=1),
+            "unit_price_inr": st.column_config.NumberColumn("Unit price (INR)", format="%.2f"),
+        },
+    )
+    st.divider()
+    st.subheader("Fabric specifications — all garments")
+    edited_fabric = st.data_editor(
+        st.session_state["fabric_editor_data"],
+        key="fabric_editor_widget",
+        num_rows="dynamic",
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "garment": st.column_config.TextColumn("Garment item"),
+            "fabric": st.column_config.TextColumn("Fabric type"),
+            "width_inches": st.column_config.NumberColumn("Fabric width (inches)", min_value=1, step=1),
+            "metres_per_piece": st.column_config.NumberColumn("Metres per piece", min_value=0.01, step=0.1, format="%.2f"),
+            "allowance_pct": st.column_config.NumberColumn("Allowance (%)", min_value=0, step=0.5, format="%.1f"),
+            "lead_time_months": st.column_config.NumberColumn("Lead time (months)", min_value=0, step=1),
+        },
+    )
+    st.session_state["orders_editor_data"] = edited_orders.copy()
+    st.session_state["fabric_editor_data"] = edited_fabric.copy()
+    st.caption("Tip: use the garment item name consistently in both tables so its demand history matches its fabric specification.")
+    export_col1, export_col2 = st.columns(2)
+    export_col1.download_button(
+        "⬇️ Download edited orders CSV",
+        data=edited_orders.to_csv(index=False).encode("utf-8"),
+        file_name="garment_orders_edited.csv",
+        mime="text/csv",
+        use_container_width=True,
+    )
+    export_col2.download_button(
+        "⬇️ Download edited fabric CSV",
+        data=edited_fabric.to_csv(index=False).encode("utf-8"),
+        file_name="fabric_consumption_edited.csv",
+        mime="text/csv",
+        use_container_width=True,
+    )
+
 try:
-    orders = load_orders(orders_file)
-    fabric = load_fabric(fabric_file)
+    orders = load_orders(st.session_state["orders_editor_data"])
+    fabric = load_fabric(st.session_state["fabric_editor_data"])
 except Exception as error:
-    st.error(str(error))
+    st.error(f"Edited data is not valid: {error}")
     st.stop()
 
 available_garments = sorted(set(orders["garment"]) & set(fabric.index))
@@ -345,19 +423,29 @@ if not available_garments:
     st.error("No matching garment names were found in both CSV files.")
     st.stop()
 
-garment = st.selectbox("Select garment to forecast", available_garments)
+garment = st.selectbox("Select garment item to forecast", available_garments)
 
 col1, col2, col3 = st.columns(3)
-col1.metric("Garments in orders file", orders["garment"].nunique())
+col1.metric("Available garment items", len(available_garments))
 col2.metric("Total order records", f"{len(orders):,}")
 col3.metric("Fabric types", fabric["fabric"].nunique())
+st.caption("Available items: " + ", ".join(available_garments))
 
 with st.expander("Preview uploaded data"):
     left, right = st.columns(2)
-    left.subheader("Garment orders")
+    left.subheader("Garment orders (GitHub + app edits)")
     left.dataframe(orders.head(20), use_container_width=True)
-    right.subheader("Fabric consumption")
+    right.subheader("Fabric consumption (GitHub + app edits)")
     right.dataframe(fabric.reset_index(), use_container_width=True)
+
+data_signature = (
+    int(pd.util.hash_pandas_object(orders, index=True).sum()),
+    int(pd.util.hash_pandas_object(fabric.reset_index(), index=True).sum()),
+)
+
+if st.session_state.get("forecast_data_signature") != data_signature:
+    st.session_state.pop("forecast_results", None)
+    st.session_state.pop("forecast_garment", None)
 
 if run_button:
     try:
@@ -368,6 +456,7 @@ if run_button:
             )
         st.session_state["forecast_results"] = results
         st.session_state["forecast_garment"] = garment
+        st.session_state["forecast_data_signature"] = data_signature
     except Exception as error:
         st.error(f"Forecasting failed: {error}")
         st.exception(error)
